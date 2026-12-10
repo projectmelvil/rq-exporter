@@ -3,6 +3,7 @@ RQ exporter utility functions.
 
 """
 
+import time
 from datetime import datetime, timezone
 
 from redis import Redis
@@ -194,3 +195,37 @@ def get_oldest_job_ages(connection, queue_class=None):
         ages[queue.name] = oldest
 
     return ages
+
+
+def get_scheduled_overdue_seconds(connection, queue_class=None):
+    """Get how overdue the earliest scheduled job of each queue is.
+
+    RQ keeps a queue's scheduled jobs in the ``rq:scheduled:<queue>`` sorted
+    set, scored by the Unix time each job is due. A running scheduler moves
+    due jobs onto the queue within about a second, so a due time well in the
+    past means the scheduler is dead, hung or failing on every pass.
+
+    Args:
+        connection (redis.Redis): Redis connection instance.
+        queue_class (type): RQ Queue class
+
+    Returns:
+        dict: Seconds since the earliest scheduled job was due, for each
+            queue; 0 when nothing is scheduled or nothing is due yet
+
+    Raises:
+        redis.exceptions.RedisError: On Redis connection errors
+
+    """
+    queue_class = queue_class if queue_class is not None else Queue
+
+    now = time.time()
+    overdue = {}
+
+    for queue in queue_class.all(connection):
+        earliest = connection.zrange(
+            queue.scheduled_job_registry.key, 0, 0, withscores=True
+        )
+        overdue[queue.name] = max(0, now - earliest[0][1]) if earliest else 0
+
+    return overdue

@@ -8,7 +8,10 @@ import logging
 from prometheus_client import Summary
 from prometheus_client.core import GaugeMetricFamily, CounterMetricFamily
 
-from .utils import get_workers_stats, get_jobs_by_queue, get_oldest_job_ages
+from .utils import (
+    get_workers_stats, get_jobs_by_queue, get_oldest_job_ages,
+    get_scheduled_overdue_seconds,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +77,11 @@ class RQCollector(object):
                 'Age in seconds of the oldest job waiting in the queue',
                 labels=['queue'],
             )
+            rq_scheduled_overdue = GaugeMetricFamily(
+                'rq_scheduled_overdue_seconds',
+                'Seconds since the earliest scheduled job in the queue was due (0 if none is due)',
+                labels=['queue'],
+            )
 
             workers = get_workers_stats(self.connection, self.worker_class)
             for worker in workers:
@@ -106,5 +114,10 @@ class RQCollector(object):
                 rq_queue_oldest_job_age.add_metric([queue_name], age)
 
             yield rq_queue_oldest_job_age
+
+            for (queue_name, overdue) in get_scheduled_overdue_seconds(self.connection, self.queue_class).items():
+                rq_scheduled_overdue.add_metric([queue_name], overdue)
+
+            yield rq_scheduled_overdue
 
         logger.debug('RQ metrics collection finished')
