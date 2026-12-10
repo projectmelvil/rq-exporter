@@ -83,6 +83,7 @@ You can also find the [JSON file of the dashboard](https://github.com/mdawar/rq-
 | `rq_workers`                      | Gauge   | `name`, `queues`, `state` | RQ workers                                           |
 | `rq_jobs`                         | Gauge   | `queue`, `status`         | RQ jobs by queue and status                          |
 | `rq_queue_oldest_job_age_seconds` | Gauge   | `queue`                   | Age of the oldest job waiting in the queue (0 if empty) |
+| `rq_scheduled_overdue_seconds`    | Gauge   | `queue`                   | Seconds since the earliest scheduled job was due (0 if none is due) |
 | `rq_workers_success_total`        | Counter | `name`, `queues`          | Successful job count by worker                       |
 | `rq_workers_failed_total`         | Counter | `name`, `queues`          | Failed job count by worker                           |
 | `rq_workers_working_time_total`   | Counter | `name`, `queues`          | Total working time in seconds by worker              |
@@ -91,6 +92,12 @@ You can also find the [JSON file of the dashboard](https://github.com/mdawar/rq-
 which the queue length alone does not show: a queue can stay short while its
 jobs wait for hours. It reads the job at each end of the queue, so jobs
 enqueued with `at_front=True` are accounted for.
+
+`rq_scheduled_overdue_seconds` shows whether RQ's scheduler is keeping up.
+A running scheduler moves due jobs from `rq:scheduled:<queue>` onto the queue
+within about a second, so a value that keeps growing means the scheduler is
+dead, hung or failing on every pass. It reads only the earliest entry of each
+queue's scheduled registry.
 
 **Request processing metrics:**
 
@@ -124,6 +131,9 @@ rq_jobs{queue="default", status="scheduled"} 2.0
 # HELP rq_queue_oldest_job_age_seconds Age in seconds of the oldest job waiting in the queue
 # TYPE rq_queue_oldest_job_age_seconds gauge
 rq_queue_oldest_job_age_seconds{queue="default"} 42.7
+# HELP rq_scheduled_overdue_seconds Seconds since the earliest scheduled job in the queue was due (0 if none is due)
+# TYPE rq_scheduled_overdue_seconds gauge
+rq_scheduled_overdue_seconds{queue="default"} 0.0
 ```
 
 ## Configuration

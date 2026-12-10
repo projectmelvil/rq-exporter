@@ -3,6 +3,7 @@ Tests for the rq_exporter.utils module.
 
 """
 
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch, mock_open, Mock, PropertyMock, call
@@ -14,7 +15,7 @@ from rq.utils import utcformat
 
 from rq_exporter.utils import (
     get_redis_connection, get_workers_stats, get_queue_jobs, get_jobs_by_queue,
-    get_oldest_job_ages,
+    get_oldest_job_ages, get_scheduled_overdue_seconds,
 )
 
 
@@ -598,6 +599,74 @@ class GetOldestJobAgesTestCase(unittest.TestCase):
         queue_class.all.return_value = []
 
         get_oldest_job_ages(connection, queue_class)
+
+        Queue.all.assert_not_called()
+        queue_class.all.assert_called_once_with(connection)
+
+
+class GetScheduledOverdueSecondsTestCase(unittest.TestCase):
+    """Tests for the `get_scheduled_overdue_seconds` function."""
+
+    @staticmethod
+    def _queue(name):
+        queue = Mock()
+        queue.configure_mock(name=name)
+        queue.scheduled_job_registry.key = f'rq:scheduled:{name}'
+        return queue
+
+    @staticmethod
+    def _connection(due_in):
+        """A mock connection whose earliest scheduled job per key is due `due_in[key]` seconds from now."""
+        now = time.time()
+        connection = Mock()
+        connection.zrange.side_effect = lambda key, start, end, withscores: (
+            [(b'job', now + due_in[key])] if key in due_in else []
+        )
+        return connection
+
+    @patch('rq_exporter.utils.Queue')
+    def test_on_redis_errors_raises_RedisError(self, Queue):
+        """On Redis connection errors, exceptions subclasses of `RedisError` will be raised."""
+        Queue.all.side_effect = RedisError('Connection error')
+
+        with self.assertRaises(RedisError):
+            get_scheduled_overdue_seconds(Mock())
+
+    @patch('rq_exporter.utils.Queue')
+    def test_nothing_scheduled_is_zero(self, Queue):
+        """A queue with no scheduled jobs reports 0 so its series stays continuous."""
+        Queue.all.return_value = [self._queue('default')]
+
+        self.assertEqual(get_scheduled_overdue_seconds(self._connection({})), {'default': 0})
+
+    @patch('rq_exporter.utils.Queue')
+    def test_job_not_due_yet_is_zero(self, Queue):
+        """A job scheduled in the future is not overdue."""
+        Queue.all.return_value = [self._queue('default')]
+        connection = self._connection({'rq:scheduled:default': 3600})
+
+        self.assertEqual(get_scheduled_overdue_seconds(connection), {'default': 0})
+
+    @patch('rq_exporter.utils.Queue')
+    def test_overdue_job(self, Queue):
+        """The earliest job's due time in the past is how overdue the queue is."""
+        Queue.all.return_value = [self._queue('default'), self._queue('high')]
+        connection = self._connection({'rq:scheduled:default': -900})
+
+        overdue = get_scheduled_overdue_seconds(connection)
+
+        self.assertAlmostEqual(overdue['default'], 900, delta=5)
+        self.assertEqual(overdue['high'], 0)
+        connection.zrange.assert_any_call('rq:scheduled:default', 0, 0, withscores=True)
+
+    @patch('rq_exporter.utils.Queue')
+    def test_passing_custom_Queue_class(self, Queue):
+        """Test passing a custom `Queue` class."""
+        connection = Mock()
+        queue_class = Mock()
+        queue_class.all.return_value = []
+
+        get_scheduled_overdue_seconds(connection, queue_class)
 
         Queue.all.assert_not_called()
         queue_class.all.assert_called_once_with(connection)
